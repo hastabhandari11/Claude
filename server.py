@@ -5,23 +5,19 @@ import subprocess
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
-from mcp.server.transport_security import TransportSecuritySettings
 
-mcp = FastMCP(
-    "Claude AI Video Studio",
-    stateless_http=True
-)
+mcp = FastMCP("Claude AI Video Studio")
 
 
 @mcp.tool()
 def hello(name: str = "User") -> str:
-    """Claude MCP connection test."""
+    """Test Claude MCP connection."""
     return f"Hello {name}! MCP Server is working."
 
 
 @mcp.tool()
 def ffmpeg_status() -> str:
-    """Check whether FFmpeg is installed."""
+    """Check FFmpeg installation."""
     if not shutil.which("ffmpeg"):
         return "FFmpeg is not installed."
 
@@ -36,13 +32,13 @@ def ffmpeg_status() -> str:
 
 @mcp.tool()
 def studio_info() -> str:
-    """Show available AI Video Studio services."""
+    """Show AI Video Studio status."""
     return (
-        "Claude AI Video Studio\n"
-        "FFmpeg: Installed in Docker image\n"
-        "Whisper: API setup pending\n"
-        "ElevenLabs: API setup pending\n"
-        "Video tools: Setup pending"
+        "Claude AI Video Studio is online.\n"
+        "FFmpeg: Installed\n"
+        "Whisper: Pending setup\n"
+        "ElevenLabs: Pending API setup\n"
+        "Video tools: Pending setup"
     )
 
 
@@ -52,20 +48,8 @@ async def health(request):
     return JSONResponse({"status": "online"})
 
 
-hostname = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+app = mcp.streamable_http_app()
 
-if hostname:
-    security = TransportSecuritySettings(
-        allowed_hosts=[hostname, f"{hostname}:*"]
-    )
-else:
-    security = TransportSecuritySettings(
-        allowed_hosts=["localhost", "127.0.0.1"]
-    )
-
-app = mcp.streamable_http_app(
-    transport_security=security
-)
 
 if __name__ == "__main__":
     uvicorn.run(
@@ -73,4 +57,4 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
     )
-  
+    
