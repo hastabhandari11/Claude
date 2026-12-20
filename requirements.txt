@@ -1,4 +1,12 @@
+
 mcp[cli]==2.4.0
 uvicorn
 yt-dlp
 elevenlabs
+faster-whisper
+python-dotenv
+requests
+Pillow
+imageio
+imageio-ffmpeg
+
