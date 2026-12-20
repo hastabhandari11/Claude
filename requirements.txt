@@ -1,6 +1,4 @@
-
-mcp[cli]>=1.0.0,<2.0.0
+mcp[cli]==2.4.0
 uvicorn
 yt-dlp
 elevenlabs
-
