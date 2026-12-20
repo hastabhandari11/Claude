@@ -1,4 +1,4 @@
-
 mcp[cli]
+uvicorn
 yt-dlp
 elevenlabs
