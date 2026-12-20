@@ -6,11 +6,33 @@ from pathlib import Path
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
-mcp = FastMCP("Claude AI Video Studio")
+
+# Allow the actual Render hostname
+security = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=[
+        "claude-mcp-server-xam8.onrender.com",
+        "claude-mcp-server-xam8.onrender.com:*"
+    ]
+)
+
+mcp = FastMCP(
+    "Claude AI Video Studio",
+    transport_security=security
+)
 
 OUTPUT = Path("/tmp/ai_video_studio")
 OUTPUT.mkdir(exist_ok=True)
+
+
+def whisper_status():
+    try:
+        import faster_whisper
+        return True
+    except ImportError:
+        return False
 
 
 @mcp.tool()
@@ -24,14 +46,6 @@ def studio_info() -> str:
         f"Whisper: {'Ready' if whisper_status() else 'Not loaded'}\n"
         f"ElevenLabs: {'API configured' if os.getenv('ELEVENLABS_API_KEY') else 'API pending'}"
     )
-
-
-def whisper_status():
-    try:
-        import faster_whisper
-        return True
-    except ImportError:
-        return False
 
 
 @mcp.tool()
@@ -51,7 +65,7 @@ def ffmpeg_status() -> str:
 
 @mcp.tool()
 def transcribe_audio(file_path: str) -> str:
-    """Transcribe an uploaded audio file using Whisper."""
+    """Transcribe an audio file using Whisper."""
     path = Path(file_path).resolve()
 
     if not path.is_file():
@@ -86,7 +100,7 @@ def generate_voice(text: str) -> str:
     voice_id = os.getenv("ELEVENLABS_VOICE_ID")
 
     if not api_key or not voice_id:
-        return "Configure ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in Render."
+        return "Configure ElevenLabs environment variables in Render."
 
     try:
         from elevenlabs.client import ElevenLabs
@@ -139,7 +153,7 @@ def create_video_from_images(
     image_files: list[str],
     output_name: str = "final_video.mp4"
 ) -> str:
-    """Create a basic slideshow video from uploaded images."""
+    """Create a basic slideshow video from images."""
     if not image_files:
         return "No images provided."
 
@@ -148,7 +162,10 @@ def create_video_from_images(
     if any(not p.is_file() for p in paths):
         return "One or more image files were not found."
 
-    if any(p.suffix.lower() not in {".jpg", ".jpeg", ".png"} for p in paths):
+    if any(
+        p.suffix.lower() not in {".jpg", ".jpeg", ".png"}
+        for p in paths
+    ):
         return "Only JPG and PNG images are supported."
 
     output = OUTPUT / Path(output_name).name
@@ -156,18 +173,29 @@ def create_video_from_images(
     command = ["ffmpeg", "-y"]
 
     for path in paths:
-        command.extend(["-loop", "1", "-t", "3", "-i", str(path)])
+        command.extend([
+            "-loop", "1",
+            "-t", "3",
+            "-i", str(path)
+        ])
 
     filters = []
+
     for i in range(len(paths)):
         filters.append(
-            f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,"
+            f"[{i}:v]scale=1280:720:"
+            f"force_original_aspect_ratio=decrease,"
             f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
             f"setsar=1,fps=25,format=yuv420p[v{i}]"
         )
 
-    inputs = "".join(f"[v{i}]" for i in range(len(paths)))
-    filters.append(f"{inputs}concat=n={len(paths)}:v=1:a=0[outv]")
+    inputs = "".join(
+        f"[v{i}]" for i in range(len(paths))
+    )
+
+    filters.append(
+        f"{inputs}concat=n={len(paths)}:v=1:a=0[outv]"
+    )
 
     command.extend([
         "-filter_complex", ";".join(filters),
@@ -177,13 +205,18 @@ def create_video_from_images(
     ])
 
     try:
-        subprocess.run(
+        result = subprocess.run(
             command,
             capture_output=True,
             text=True,
             timeout=180
         )
+
+        if result.returncode != 0:
+            return f"FFmpeg error: {result.stderr[-1500:]}"
+
         return f"Video created: {output}"
+
     except Exception as e:
         return f"Video creation error: {e}"
 
