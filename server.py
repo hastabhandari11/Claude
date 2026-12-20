@@ -2,25 +2,43 @@
 import os
 import shutil
 import subprocess
+from pathlib import Path
+
 import uvicorn
+from mcp.server.fastmcp import FastMCP
 
-from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
+mcp = FastMCP("Claude AI Video Studio")
 
-mcp = MCPServer("Claude AI Video Studio")
+OUTPUT = Path("/tmp/ai_video_studio")
+OUTPUT.mkdir(exist_ok=True)
 
 
 @mcp.tool()
-def hello(name: str = "User") -> str:
-    """Test MCP connection."""
-    return f"Hello {name}! MCP Server is working."
+def studio_info() -> str:
+    """Check all studio components."""
+    return (
+        "AI VIDEO STUDIO\n"
+        f"FFmpeg: {'Ready' if shutil.which('ffmpeg') else 'Missing'}\n"
+        f"FFprobe: {'Ready' if shutil.which('ffprobe') else 'Missing'}\n"
+        f"yt-dlp: {'Ready' if shutil.which('yt-dlp') else 'Missing'}\n"
+        f"Whisper: {'Ready' if whisper_status() else 'Not loaded'}\n"
+        f"ElevenLabs: {'API configured' if os.getenv('ELEVENLABS_API_KEY') else 'API pending'}"
+    )
+
+
+def whisper_status():
+    try:
+        import faster_whisper
+        return True
+    except ImportError:
+        return False
 
 
 @mcp.tool()
 def ffmpeg_status() -> str:
-    """Check FFmpeg installation."""
+    """Check FFmpeg version."""
     if not shutil.which("ffmpeg"):
-        return "FFmpeg is not installed."
+        return "FFmpeg not installed."
 
     result = subprocess.run(
         ["ffmpeg", "-version"],
@@ -32,39 +50,156 @@ def ffmpeg_status() -> str:
 
 
 @mcp.tool()
-def studio_info() -> str:
-    """Show AI Video Studio status."""
-    return (
-        "Claude AI Video Studio is online.\n"
-        "FFmpeg: Installed\n"
-        "Whisper: Pending setup\n"
-        "ElevenLabs: Pending API setup\n"
-        "Video tools: Pending setup"
+def transcribe_audio(file_path: str) -> str:
+    """Transcribe an uploaded audio file using Whisper."""
+    path = Path(file_path).resolve()
+
+    if not path.is_file():
+        return "Audio file not found."
+
+    try:
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(
+            "tiny",
+            device="cpu",
+            compute_type="int8"
+        )
+
+        segments, info = model.transcribe(str(path))
+
+        lines = [
+            f"[{s.start:.2f} - {s.end:.2f}] {s.text}"
+            for s in segments
+        ]
+
+        return "\n".join(lines) or "No speech detected."
+
+    except Exception as e:
+        return f"Whisper error: {e}"
+
+
+@mcp.tool()
+def generate_voice(text: str) -> str:
+    """Generate an MP3 voice using ElevenLabs."""
+    api_key = os.getenv("ELEVENLABS_API_KEY")
+    voice_id = os.getenv("ELEVENLABS_VOICE_ID")
+
+    if not api_key or not voice_id:
+        return "Configure ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in Render."
+
+    try:
+        from elevenlabs.client import ElevenLabs
+
+        client = ElevenLabs(api_key=api_key)
+
+        audio = client.text_to_speech.convert(
+            text=text,
+            voice_id=voice_id,
+            model_id="eleven_multilingual_v2"
+        )
+
+        output = OUTPUT / "voice.mp3"
+
+        with open(output, "wb") as f:
+            for chunk in audio:
+                f.write(chunk)
+
+        return f"Voice generated: {output}"
+
+    except Exception as e:
+        return f"ElevenLabs error: {e}"
+
+
+@mcp.tool()
+def video_info(file_path: str) -> str:
+    """Read video metadata."""
+    path = Path(file_path).resolve()
+
+    if not path.is_file():
+        return "Video file not found."
+
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration,format_name",
+            "-of", "default=noprint_wrappers=1",
+            str(path)
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20
     )
 
+    return result.stdout or result.stderr
 
-hostname = os.environ.get(
-    "RENDER_EXTERNAL_HOSTNAME",
-    "claude-mcp-server-xam8.onrender.com"
-)
 
-security = TransportSecuritySettings(
-    allowed_hosts=[hostname, f"{hostname}:*"],
-    allowed_origins=[
-        "https://claude.ai",
-        "https://www.claude.ai"
-    ]
-)
+@mcp.tool()
+def create_video_from_images(
+    image_files: list[str],
+    output_name: str = "final_video.mp4"
+) -> str:
+    """Create a basic slideshow video from uploaded images."""
+    if not image_files:
+        return "No images provided."
 
-app = mcp.streamable_http_app(
-    stateless_http=True,
-    transport_security=security
-)
+    paths = [Path(p).resolve() for p in image_files]
+
+    if any(not p.is_file() for p in paths):
+        return "One or more image files were not found."
+
+    if any(p.suffix.lower() not in {".jpg", ".jpeg", ".png"} for p in paths):
+        return "Only JPG and PNG images are supported."
+
+    output = OUTPUT / Path(output_name).name
+
+    command = ["ffmpeg", "-y"]
+
+    for path in paths:
+        command.extend(["-loop", "1", "-t", "3", "-i", str(path)])
+
+    filters = []
+    for i in range(len(paths)):
+        filters.append(
+            f"[{i}:v]scale=1280:720:force_original_aspect_ratio=decrease,"
+            f"pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+            f"setsar=1,fps=25,format=yuv420p[v{i}]"
+        )
+
+    inputs = "".join(f"[v{i}]" for i in range(len(paths)))
+    filters.append(f"{inputs}concat=n={len(paths)}:v=1:a=0[outv]")
+
+    command.extend([
+        "-filter_complex", ";".join(filters),
+        "-map", "[outv]",
+        "-c:v", "libx264",
+        str(output)
+    ])
+
+    try:
+        subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=180
+        )
+        return f"Video created: {output}"
+    except Exception as e:
+        return f"Video creation error: {e}"
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request):
+    from starlette.responses import JSONResponse
+    return JSONResponse({"status": "online"})
+
+
+app = mcp.streamable_http_app()
+
 
 if __name__ == "__main__":
     uvicorn.run(
         app,
         host="0.0.0.0",
-        port=int(os.environ.get("PORT", 10000))
+        port=int(os.getenv("PORT", "10000"))
     )
-    
