@@ -2,16 +2,17 @@
 import os
 import shutil
 import subprocess
-
 import uvicorn
-from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("Claude AI Video Studio")
+from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+
+mcp = MCPServer("Claude AI Video Studio")
 
 
 @mcp.tool()
 def hello(name: str = "User") -> str:
-    """Test Claude MCP connection."""
+    """Test MCP connection."""
     return f"Hello {name}! MCP Server is working."
 
 
@@ -42,14 +43,23 @@ def studio_info() -> str:
     )
 
 
-@mcp.custom_route("/health", methods=["GET"])
-async def health(request):
-    from starlette.responses import JSONResponse
-    return JSONResponse({"status": "online"})
+hostname = os.environ.get(
+    "RENDER_EXTERNAL_HOSTNAME",
+    "claude-mcp-server-xam8.onrender.com"
+)
 
+security = TransportSecuritySettings(
+    allowed_hosts=[hostname, f"{hostname}:*"],
+    allowed_origins=[
+        "https://claude.ai",
+        "https://www.claude.ai"
+    ]
+)
 
-app = mcp.streamable_http_app()
-
+app = mcp.streamable_http_app(
+    stateless_http=True,
+    transport_security=security
+)
 
 if __name__ == "__main__":
     uvicorn.run(
