@@ -1,0 +1,6 @@
+.env
+__pycache__/
+*.pyc
+output/
+server_backup.py
+voice_test.py

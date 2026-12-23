@@ -2,7 +2,6 @@
 mcp[cli]>=1.0.0,<2.0.0
 uvicorn
 yt-dlp
-elevenlabs
 faster-whisper
 python-dotenv
 requests
